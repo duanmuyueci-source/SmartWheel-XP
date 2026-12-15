@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">智能轮盘 XP</string>
+    <string name="module_summary">荣耀 WIN 右下角斜滑轮盘，仅作用于系统界面。首次使用请完成手势校准。</string>
+    <style name="WheelTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B1220</item>
+        <item name="android:colorAccent">#73D4FF</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+    </style>
+</resources>

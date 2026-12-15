@@ -1,0 +1,31 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="dev.smartwheel.xp.CONTROL" android:protectionLevel="signature"/>
+    <uses-permission android:name="dev.smartwheel.xp.CONTROL"/>
+    <queries>
+        <package android:name="com.android.systemui"/>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.HOME"/>
+        </intent>
+    </queries>
+    <application android:theme="@style/WheelTheme" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/local_data"
+        android:description="@string/module_summary" android:label="@string/app_name" android:icon="@drawable/ic_wheel" android:supportsRtl="true">
+        <activity android:name=".SettingsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+
+        <receiver android:name=".RestoreReceiver" android:exported="true"
+            android:permission="android.permission.INTERNAL_SYSTEM_WINDOW"/>
+        <activity android:name=".AppsActivity" android:exported="false"/>
+        <activity android:name=".TuningActivity" android:exported="false"/>
+
+        <activity android:name=".TouchTestActivity" android:exported="false"/>
+    </application>
+</manifest>
