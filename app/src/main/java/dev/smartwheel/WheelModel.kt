@@ -12,7 +12,7 @@ enum class Option(val title: String, val default: Int, val range: IntRange, val 
     SPEED("展开动画",95,80..300," ms"),
     DISTANCE("最短滑动距离",32,32..70," dp"),
     ANGLE("斜向角度容差",26,14..32,"°"),
-    CORNER("右下角边长",96,64..128," dp"),
+    CORNER("底角触发区边长",96,64..128," dp"),
     TIP("尖角斜滑优先识别",1,0..1),
     OFFSET("手势起点上移",0,0..36," dp"),
     HAPTIC("反馈强度",1,0..2),
@@ -22,6 +22,19 @@ enum class Option(val title: String, val default: Int, val range: IntRange, val 
     VISIBLE("同屏数量",5,4..5);
 
     fun checked(raw: Int?) = raw?.takeIf { it in range && (this != LIMIT || it % 4 == 0) } ?: default
+}
+
+/** Lock the physical corner at DOWN. All gesture and icon geometry uses inward distances. */
+enum class WheelCorner {
+    LEFT, RIGHT;
+
+    fun inward(width: Int, x: Float) = if (this == LEFT) x else width - x
+    fun origin(width: Int) = if (this == LEFT) 0f else width.toFloat()
+    val direction get() = if (this == LEFT) 1f else -1f
+
+    companion object {
+        fun nearest(width: Int, x: Float) = if (x < width * .5f) LEFT else RIGHT
+    }
 }
 
 /** A quarter circle in dp. Shell size includes the animated edge and its halo. */

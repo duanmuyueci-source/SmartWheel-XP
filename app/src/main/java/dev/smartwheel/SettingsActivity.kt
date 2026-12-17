@@ -11,6 +11,10 @@ class SettingsActivity : Screen() {
     private val connection by lazy { label("正在核对连接…",15,sky,true) }
     private val power by lazy { button("全局斜滑") { toggle() } }
     private val outcome by lazy { label("",14,sky,true).apply { visibility = android.view.View.GONE } }
+    private val restart by lazy { button("重启系统界面") { confirmRestart() } }
+    private val restartInfo by lazy { label("只重启系统界面，状态栏和导航栏会短暂消失。",13,muted) }
+    private var restartAttempt = 0
+    private var resumed = false
     private val count by lazy { label("",14,sky) }
     private val caption by lazy { label("",14,muted) }
 
@@ -31,7 +35,7 @@ class SettingsActivity : Screen() {
         body.put(card().apply {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xff1b4366.toInt(),0xff202a51.toInt())).also { it.cornerRadius = dp(22).toFloat() }
-            put(label("右下角斜滑",21,ink,true))
+            put(label("左右下角斜滑",21,ink,true))
             put(caption,gap=6)
             put(connection,gap=10)
             put(label("启用后，识别出斜滑才会取消前台的本次触摸。按下即触发的操作无法撤销。",13,ink),gap=8)
@@ -64,6 +68,8 @@ class SettingsActivity : Screen() {
             status("全局呼出","斜滑即展开，松手选应用")
             status("启动方式","桌面全屏，应用内小窗")
             put(outcome,gap=10)
+            put(restart,gap=16)
+            put(restartInfo,gap=8)
             put(label("滑到图标上松手打开，扇形内空白处松手保留，扇形外松手关闭。也可以沿弧滑动查看更多应用。游戏和应用内仅请求荣耀小窗，不支持时不转全屏。",13,muted),gap=14)
             put(button("按应用禁用") {
                 startActivity(android.content.Intent(context, AppsActivity::class.java).putExtra("exclude",true))
@@ -78,11 +84,76 @@ class SettingsActivity : Screen() {
                 }.show()
         },gap=8)
     }
+    private fun confirmRestart() {
+        if (!restart.isEnabled || !hasWindowFocus()) return
+        AlertDialog.Builder(this)
+            .setTitle("只重启系统界面？")
+            .setMessage("状态栏、通知栏和导航栏会短暂消失，轮盘会收起。不会重启手机或关闭其他应用。")
+            .setNegativeButton("取消",null)
+            .setPositiveButton("重启系统界面") { _,_ -> requestRestart() }
+            .show()
+    }
+
+    private fun requestRestart() {
+        if (!restart.isEnabled || isFinishing || isDestroyed) return
+        restart.isEnabled = false
+        restart.alpha = .55f
+        restartInfo.text = "正在检查系统界面…"
+        val id = ++restartAttempt
+        fun current() = !isFinishing && !isDestroyed && id == restartAttempt
+        fun finishAttempt(message: String) {
+            if (!current()) return
+            restartAttempt++
+            restart.isEnabled = true
+            restart.alpha = 1f
+            restartInfo.text = message
+        }
+        restart.postDelayed({ finishAttempt("未确认系统界面重新连接，已停止检测。不会自动重试重启。") },
+            SystemUiRestart.TIMEOUT)
+
+        fun poll(before: String) {
+            restart.postDelayed({
+                if (current()) SystemUiRestart.send(this,null) { code,after ->
+                    if (current()) {
+                        if (code == SystemUiRestart.PROBE && SystemUiRestart.reconnected(before,after)) {
+                            finishAttempt("系统界面已重启并重新连接。")
+                            outcome.visibility = android.view.View.GONE
+                            sync()
+                        } else poll(before)
+                    }
+                }
+            },800)
+        }
+
+        SystemUiRestart.send(this,null) probe@{ code,before ->
+            if (!current()) return@probe
+            if (code != SystemUiRestart.PROBE || before.isNullOrBlank()) {
+                finishAttempt("未连接重启功能。首次安装或从旧版升级后，请先手动重启一次系统界面。")
+                return@probe
+            }
+            if (!resumed) {
+                finishAttempt("已取消，请在轮盘首页操作。")
+                return@probe
+            }
+            SystemUiRestart.send(this,before) request@{ result,_ ->
+                if (!current()) return@request
+                when (result) {
+                    SystemUiRestart.REQUEST -> {
+                        restartInfo.text = "已请求重启，正在等待系统界面重新连接…"
+                        poll(before)
+                    }
+                    SystemUiRestart.TOO_SOON -> finishAttempt("系统界面刚刚启动，请等 30 秒后再试。")
+                    else -> finishAttempt("系统界面未确认请求，已停止操作。")
+                }
+            }
+        }
+    }
+
     private fun refresh() {
         val n = pool.ids().size
         count.text = getString(R.string.pool_count,n,config[LIMIT])
-        caption.text = if (n == 0) "先添加常用应用，再从右下角向左上滑动。" else
-            "已选 $n 个应用。斜滑展开，拖到图标松手打开。"
+        caption.text = if (n == 0) "先添加常用应用，再从任一下角向屏幕内斜滑。" else
+            "已选 $n 个应用。左下角向右上滑，右下角向左上滑。拖到图标松手打开。"
     }
     private fun toggle() {
         if (ModuleLink.enabled(this)) {
@@ -118,8 +189,8 @@ class SettingsActivity : Screen() {
             if (state == ModuleLink.FAILED && mode == ModuleLink.LIVE)
                 ModuleLink.prefs(this).edit().putBoolean("dragEnabled",false).apply()
             connection.text = when {
-                active -> "系统界面已连接 · 1.1.3 斜滑已开启"
-                ready -> "系统界面已连接 · 1.1.3 斜滑已关闭"
+                active -> "系统界面已连接 · 1.2.1 斜滑已开启"
+                ready -> "系统界面已连接 · 1.2.1 斜滑已关闭"
                 state == ModuleLink.FAILED -> "监听器不可用，已停用"
                 else -> "尚未加载新版。请在 LSPosed 勾选系统用户界面，重启系统界面后再检测。"
             }
@@ -135,8 +206,14 @@ class SettingsActivity : Screen() {
         }
     }
 
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        resumed = true
         sync()
         refresh()
         AppCatalogRepository.load(this) { apps ->
@@ -205,7 +282,7 @@ class TuningActivity : Screen() {
         section("尺寸与布局",VISIBLE,PORTRAIT_RADIUS,LANDSCAPE_RADIUS,ICON)
         section("外观与动画",OPACITY,GLOW,SCALE,SPEED)
         section("手势",TIP,CORNER,DISTANCE,ANGLE,OFFSET)
-        body.put(label("尖角优先只在最右下方 32 × 32 dp 生效。斜向左上滑约 9 dp 即可展开，普通起点仍使用上方距离和偏移。",13,muted),gap=8)
+        body.put(label("左右下角各有 32 × 32 dp 的尖角区域。向内斜上滑约 9 dp 即可展开。两侧共用设置，一次只显示一个轮盘。",13,muted),gap=8)
         section("触觉反馈",HAPTIC,TICK,SNAP)
     }
 }

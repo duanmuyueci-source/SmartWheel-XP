@@ -30,10 +30,11 @@ private class HapticsController(private val view: View, config: WheelOptions) {
     }
 }
 
-/** The icon track, rim and background all share the same bottom-right origin. */
+/** The icon track, rim and background all share the same selected bottom corner. */
 @android.annotation.SuppressLint("ViewConstructor")
 class WheelView(
     context: Context,
+    val corner: WheelCorner,
     private val apps: List<App>,
     private val arc: ArcLayout,
     config: WheelOptions,
@@ -163,7 +164,7 @@ class WheelView(
 
     private fun hit(x: Float, y: Float) = arc.hit(x,y,carousel.offset,apps.size)
 
-    // Physical, bottom-right relative dp from the original stroke, not replayed touch events.
+    // Physical, corner-relative dp from the original stroke, not replayed touch events.
     fun trackDrag(x: Float, y: Float, released: Boolean) {
         val next = hit(x,y)
         if (next != focus) {
@@ -243,7 +244,7 @@ class WheelView(
         if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) { close(); return true }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) lastWindowDown = event.downTime
         if (event.actionMasked == MotionEvent.ACTION_UP) lastWindowUp = event.downTime
-        val x = (width-event.x)/density
+        val x = corner.inward(width,event.x)/density
         val y = (height-event.y)/density
         val time = event.eventTime
         if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -318,8 +319,8 @@ class WheelView(
     override fun onDraw(canvas: Canvas) {
         if (reveal <= 0f) return
         canvas.save()
-        canvas.translate(width.toFloat(),height.toFloat())
-        canvas.scale(reveal,reveal)
+        canvas.translate(corner.origin(width),height.toFloat())
+        canvas.scale(-corner.direction*reveal,reveal)
         bounds.set(-outer,-outer,outer,outer)
         paint.shader = surface
         paint.style = Paint.Style.FILL
@@ -342,7 +343,10 @@ class WheelView(
             paint.textAlign = Paint.Align.CENTER
             paint.style = Paint.Style.FILL
             paint.color = ink
-            canvas.drawText("添加应用",c,c+30*density,paint)
+            canvas.save()
+            canvas.scale(-corner.direction,1f)
+            canvas.drawText("添加应用",-corner.direction*c,c+30*density,paint)
+            canvas.restore()
         } else {
             val inner = (arc.radius-32)*density
             arcLine(canvas,inner,1f,0x26a5cdff)
@@ -352,7 +356,11 @@ class WheelView(
                 arcLine(canvas,inner,1.8f,0xb697d9ff.toInt(),202f+position*34f,12f)
                 paint.strokeCap = Paint.Cap.BUTT
             }
+            // Mirror the track but keep every launcher icon upright.
+            canvas.save()
+            canvas.scale(-corner.direction,1f)
             drawIcons(canvas)
+            canvas.restore()
 
         }
         val c = -29*density
@@ -372,7 +380,7 @@ class WheelView(
             if (slot < -.45f || slot > arc.slots-.55f) continue
             val at = slot.coerceIn(0f,arc.slots-1f)
             val factor = (1f-abs(at-slot)/.45f).coerceAtLeast(0f)
-            val cx = -arc.x(at)*density
+            val cx = corner.direction*arc.x(at)*density
             val cy = -arc.y(at)*density
             val active = growth[i] > 0f && factor > .9f
             val half = size*.5f*(1f + .16f*growth[i])*factor

@@ -76,6 +76,8 @@ private class SystemUIAdapter(
             addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
             addAction(Intent.ACTION_USER_BACKGROUND)
         },Context.RECEIVER_NOT_EXPORTED)
+        runCatching { SystemUiRestartReceiver(app).attach() }
+            .onFailure { Log.w(TAG,"SystemUI restart unavailable") }
         Log.i(TAG,"Control ready, input off")
         if (app.getSystemService(UserManager::class.java).isUserUnlocked) {
             app.sendBroadcast(Intent(ModuleLink.ACTION).setClassName(ModuleLink.PACKAGE,"dev.smartwheel.RestoreReceiver"),
@@ -172,14 +174,17 @@ private class SystemUIAdapter(
                 val current = sessions[index]
                 val event = chain.getArg(0)
                 if (current != null && event is MotionEvent) {
-                    current.observe(event,wheel.visible) { phase,x,y,time ->
+                    current.observe(event,wheel.activeCorner) { phase,x,y,time ->
+                        // Capture before posting. Another DOWN may arrive on the input thread.
+                        val corner = current.corner
                         val receiver = chain.thisObject
                         val perform = Runnable {
                             if (sessions[index] !== current) return@Runnable
+                            if (phase != Phase.START && wheel.activeCorner != corner) return@Runnable
                             try {
                                 when (phase) {
                                     Phase.START -> {
-                                        if (current.dragTime == time) wheel.open(true) {
+                                        if (current.dragTime == time) wheel.open(true,corner) {
                                             if (current.dragTime != time) false else {
                                                 claim.take(checkNotNull(receiver))
                                                 true
@@ -259,6 +264,8 @@ internal class Session(val mode: Int, private val options: Intent, app: Applicat
     private var ups = 0
     private var matchTime = -1L
     private var tapTime = -1L
+    var corner = WheelCorner.RIGHT
+        private set
 
     @Synchronized fun observedCorner() = corners >= 3 && ups >= 3
 
@@ -266,7 +273,7 @@ internal class Session(val mode: Int, private val options: Intent, app: Applicat
         corners >= 3 && ups >= 3 && SystemClock.uptimeMillis() - up in 0..120000L
 
     // Both receivers are attached to display 0 only on this verified build.
-    @Synchronized fun observe(e: MotionEvent,visible: Boolean,emit: (Phase,Float,Float,Long)->Unit) {
+    @Synchronized fun observe(e: MotionEvent,active: WheelCorner?,emit: (Phase,Float,Float,Long)->Unit) {
         val action = e.actionMasked
         if (action != MotionEvent.ACTION_DOWN && !observer.pending && dragTime < 0 && tapTime < 0) return
         if (e.pointerCount != 1 || !e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) ||
@@ -291,10 +298,13 @@ internal class Session(val mode: Int, private val options: Intent, app: Applicat
                 screen.getRealMetrics(metrics)
                 lastMetricsRotation = rotation
             }
+            // Calibration uses the original right-hand pad for both sides.
+            corner = active ?: if (mode == ModuleLink.TEST) WheelCorner.RIGHT
+                else WheelCorner.nearest(metrics.widthPixels,e.rawX)
         }
-        val x = (metrics.widthPixels - e.rawX) / metrics.density
+        val x = corner.inward(metrics.widthPixels,e.rawX) / metrics.density
         val y = (metrics.heightPixels - e.rawY) / metrics.density
-        if (action == MotionEvent.ACTION_DOWN && visible) {
+        if (action == MotionEvent.ACTION_DOWN && active != null) {
             if (mode == ModuleLink.LIVE && x in 0f..238f && y in 0f..238f) {
                 tapTime = e.downTime
                 emit(Phase.TAP_DOWN,x,y,tapTime)
@@ -302,7 +312,7 @@ internal class Session(val mode: Int, private val options: Intent, app: Applicat
             return
         }
         if (tapTime >= 0) {
-            if (!visible || e.downTime != tapTime) {
+            if (active != corner || e.downTime != tapTime) {
                 emit(Phase.TAP_CANCEL,0f,0f,tapTime)
                 tapTime = -1L
             } else if (action == MotionEvent.ACTION_MOVE) emit(Phase.TAP_MOVE,x,y,tapTime)
@@ -334,7 +344,7 @@ internal class Session(val mode: Int, private val options: Intent, app: Applicat
                     val dy = e.rawY-e.y
                     for (i in 0 until e.historySize) {
                         if (!observer.pending) break
-                        observer.move((metrics.widthPixels-dx-e.getHistoricalX(i))/metrics.density,
+                        observer.move(corner.inward(metrics.widthPixels,dx+e.getHistoricalX(i))/metrics.density,
                             (metrics.heightPixels-dy-e.getHistoricalY(i))/metrics.density,
                             e.getHistoricalEventTime(i))
                         if (observer.takeDrag()) { start = true; break }

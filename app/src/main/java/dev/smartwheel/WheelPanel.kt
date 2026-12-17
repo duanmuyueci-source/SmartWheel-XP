@@ -24,11 +24,13 @@ internal class WheelPanel(private val context: Context, private val type: Int, p
     private val windows = context.getSystemService(WindowManager::class.java)
     private var view: WheelView? = null
     fun monitor(phase: Phase,x: Float,y: Float,time: Long) { view?.monitorTap(phase,x,y,time) }
-    val visible get() = view != null
+    val activeCorner get() = view?.corner
+    val visible get() = activeCorner != null
 
     @android.annotation.SuppressLint("RtlHardcoded")
-    fun show(apps: List<App>, config: WheelOptions, dragging: Boolean, close: () -> Unit, choose: (App?) -> Unit) {
-        hide()
+    fun show(apps: List<App>, config: WheelOptions, dragging: Boolean, close: () -> Unit,
+             corner: WheelCorner = WheelCorner.RIGHT, choose: (App?) -> Unit) {
+        if (visible) return
         val b = windows.maximumWindowMetrics.bounds
         val density = context.resources.displayMetrics.density
         val radius = config[if (b.width() > b.height()) LANDSCAPE_RADIUS else PORTRAIT_RADIUS]
@@ -39,7 +41,7 @@ internal class WheelPanel(private val context: Context, private val type: Int, p
         val flags = LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_WATCH_OUTSIDE_TOUCH or
             LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_HARDWARE_ACCELERATED
         val lp = LP(side,side,type,flags,PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.BOTTOM or Gravity.RIGHT
+            gravity = Gravity.BOTTOM or (if (corner == WheelCorner.LEFT) Gravity.LEFT else Gravity.RIGHT)
             setFitInsetsTypes(0)
             layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             title = "SmartWheel"
@@ -47,14 +49,14 @@ internal class WheelPanel(private val context: Context, private val type: Int, p
             // The ongoing stroke already belongs to the gesture receiver. Keep the panel
             // touchable from its first frame so subsequent taps have a live input channel.
         }
-        val wheel = WheelView(context,apps,arc,config,close,choose)
+        val wheel = WheelView(context,corner,apps,arc,config,close,choose)
         windows.addView(wheel,lp)
         view = wheel
         wheel.dragging = dragging
         if (system) {
             // Clip input to the visible quadrant, leaving its transparent corners untouched.
             val region = Region()
-            region.setPath(Path().apply { addCircle(side.toFloat(),side.toFloat(),arc.outer*density,Path.Direction.CW) },
+            region.setPath(Path().apply { addCircle(corner.origin(side),side.toFloat(),arc.outer*density,Path.Direction.CW) },
                 Region(0,0,side,side))
             val root = checkNotNull(wheel.parent)
             root.javaClass.getMethod("setTouchableRegion",Region::class.java).invoke(root,region)
@@ -175,8 +177,10 @@ internal class SystemWheel(private val app: Application) {
     private var previous: ComponentName? = null
     private var rotation = 0
     private var tracking = false
-    @Volatile var visible = false
+    // Only the main looper opens/closes the single panel. Receivers read one atomic snapshot.
+    @Volatile var activeCorner: WheelCorner? = null
         private set
+    private val visible get() = activeCorner != null
     private val timeout = Runnable { if (tracking) close() }
     private val checkTask = object : Runnable {
         override fun run() {
@@ -199,7 +203,7 @@ internal class SystemWheel(private val app: Application) {
         main.removeCallbacks(checkTask)
         main.removeCallbacks(timeout)
         if (visible) runCatching { panel.hide() }
-        visible = false
+        activeCorner = null
         previous = null
         tracking = false
     }
@@ -267,16 +271,16 @@ internal class SystemWheel(private val app: Application) {
             .onFailure { close(); note("暂时无法显示轮盘") }
     }
 
-    fun open(dragging: Boolean, accept: () -> Boolean = { true }): Boolean {
+    fun open(dragging: Boolean, corner: WheelCorner = WheelCorner.RIGHT, accept: () -> Boolean = { true }): Boolean {
         if (!ready || visible) return false
         previous = foreground() ?: return false
         val surface = panel
         if (!accept()) { previous = null; return false }
         rotation = display.rotation
         tracking = dragging
-        visible = true
+        activeCorner = corner
         try {
-            surface.show(entries.map { it.app },checkNotNull(options),dragging,::close,::select)
+            surface.show(entries.map { it.app },checkNotNull(options),dragging,::close,corner,::select)
             if (dragging) main.postDelayed(timeout,15000)
             main.postDelayed(checkTask,600)
             return true

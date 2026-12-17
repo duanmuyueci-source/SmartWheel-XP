@@ -284,6 +284,83 @@ class WheelModelTest {
         assertNull(preferredEntry("old",emptyList(),"old"))
     }
 
+    @Test fun mirrorCornerStrokeAndRejectAxisInBothOrientations() {
+        for (width in listOf(1272,2800)) for (side in WheelCorner.entries) {
+            val left = side == WheelCorner.LEFT
+            val edge = if (left) 0f else width.toFloat()
+            assertEquals(side,WheelCorner.nearest(width,edge))
+            for (dp in listOf(0f,1f,23f,64f,95f)) {
+                val raw = if (left) dp*3.5f else width-dp*3.5f
+                val chosen = WheelCorner.nearest(width,raw)
+                assertEquals(side,chosen)
+                val start = chosen.inward(width,raw)/3.5f
+                val next = chosen.inward(width,raw + if (left) 140f else -140f)/3.5f
+                val g = gate()
+                assertTrue(g.begin(start,dp,0))
+                g.move(next,dp+40f,90)
+                assertTrue(g.takeDrag())
+                assertTrue(g.begin(start,dp,0))
+                g.move(next,dp,90)
+                assertFalse(g.takeDrag())
+            }
+        }
+    }
+
+    @Test fun mirroredSlotsKeepOrderAndStayBoundAcrossTheMidpoint() {
+        for ((w,h) in listOf(1272 to 2800,2800 to 1272)) {
+            val arc = ArcLayout.forScreen(w/3.5f,h/3.5f,5,if (w<h) 214 else 181,4,0)
+            for (corner in WheelCorner.entries) {
+                val base = corner.origin(w)
+                for (slot in 0 until arc.slots) {
+                    val x = arc.x(slot.toFloat())
+                    val y = arc.y(slot.toFloat())
+                    val screenX = base + corner.direction*x*3.5f
+                    val relative = corner.inward(w,screenX)/3.5f
+                    assertEquals(slot+2,arc.hit(relative,y,2f,9))
+                }
+                val far = if (corner == WheelCorner.LEFT) w-1f else 1f
+                assertFalse(arc.inside(corner.inward(w,far)/3.5f,1f))
+            }
+        }
+    }
+
+    @Test fun restartTargetsOnlyExactSystemUiMainProcess() {
+        val pkg = "com.android.systemui"
+        assertTrue(RestartGate.hostMatches(pkg,pkg,10123,10123))
+        for (other in listOf("system_server","android","com.android.systemui:screenshot",
+            "com.android.launcher","dev.smartwheel.xp","com.android.systemui.fake","")) {
+            assertFalse(RestartGate.hostMatches(pkg,other,10123,10123))
+            assertFalse(RestartGate.hostMatches(other,pkg,10123,10123))
+        }
+        assertFalse(RestartGate.hostMatches(pkg,pkg,10124,10123))
+        assertFalse(RestartGate.hostMatches(pkg,pkg,0,0))
+    }
+
+    @Test fun restartRequiresMatchingSenderAndUid() {
+        assertTrue(RestartGate.senderMatches(ModuleLink.PACKAGE,12450,12450))
+        assertFalse(RestartGate.senderMatches(null,12450,12450))
+        assertFalse(RestartGate.senderMatches(ModuleLink.PACKAGE,-1,12450))
+        assertFalse(RestartGate.senderMatches("another.app",12450,12450))
+    }
+
+    @Test fun restartRejectsDuplicatesStaleRequestsAndEarlyRepeats() {
+        val gate = RestartGate("current")
+        for (session in listOf(null,"","old")) {
+            assertEquals(SystemUiRestart.DENIED,gate.authorize(session,20,60000))
+        }
+        for (age in listOf(-1L,3001L)) {
+            assertEquals(SystemUiRestart.DENIED,gate.authorize("current",age,60000))
+        }
+        assertEquals(SystemUiRestart.TOO_SOON,gate.authorize("current",20,29999))
+        assertEquals(SystemUiRestart.REQUEST,gate.authorize("current",20,30000))
+        assertEquals(SystemUiRestart.DENIED,gate.authorize("current",21,30001))
+    }
+
+    @Test fun restartConfirmationNeedsNewInstance() {
+        for (after in listOf(null,"","old")) assertFalse(SystemUiRestart.reconnected("old",after))
+        assertTrue(SystemUiRestart.reconnected("old","new"))
+    }
+
     @Test fun invalidPreferencesFallBackSafely() {
         for (k in Option.entries) {
             assertEquals(k.default,k.checked(null))

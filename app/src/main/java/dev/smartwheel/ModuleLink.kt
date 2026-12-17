@@ -8,7 +8,7 @@ import android.os.Looper
 object ModuleLink {
     const val PACKAGE = "dev.smartwheel.xp"
     const val SYSTEM = "com.android.systemui"
-    const val ACTION = "$PACKAGE.WHEEL_V5"
+    const val ACTION = "$PACKAGE.WHEEL_V7"
     const val PERMISSION = "$PACKAGE.CONTROL"
     const val OFF = 1
     const val TEST = 2
@@ -59,7 +59,7 @@ object ModuleLink {
                 override fun onReceive(context: Context, intent: Intent) {
                     // An old SystemUI process can still have the previous module in memory.
                     if (resultCode == 0) {
-                        for (legacy in listOf("SYNC3","WHEEL_V1","WHEEL_V2","WHEEL_V3","WHEEL_V4")) ctx.sendOrderedBroadcast(Intent("$PACKAGE.$legacy").setPackage(SYSTEM)
+                        for (legacy in listOf("SYNC3","WHEEL_V1","WHEEL_V2","WHEEL_V3","WHEEL_V4","WHEEL_V5","WHEEL_V6")) ctx.sendOrderedBroadcast(Intent("$PACKAGE.$legacy").setPackage(SYSTEM)
                             .putExtra("mode",OFF),"android.permission.INTERNAL_SYSTEM_WINDOW")
                     }
                     reply(resultCode,resultData)
